@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lucid — AI Regulatory Assistant</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:24px 16px 60px}
+.hdr{text-align:center;margin-bottom:20px;max-width:640px}
+.badge{display:inline-block;background:#1a4fd6;color:#fff;font-size:10px;font-weight:800;letter-spacing:2px;text-transform:uppercase;padding:3px 12px;border-radius:3px;margin-bottom:12px}
+h1{font-size:24px;font-weight:800;margin-bottom:6px}
+.sub{color:#8b949e;font-size:13px;line-height:1.5}
+.disclaimer{width:100%;max-width:640px;background:#2a1f0d;border:1px solid #b8620a;border-radius:8px;padding:12px 16px;font-size:12px;color:#f4c542;line-height:1.6;margin-bottom:16px}
+.wrap{width:100%;max-width:640px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.chip{background:#161b22;border:1px solid #30363d;border-radius:20px;padding:7px 14px;font-size:12px;color:#8b949e;cursor:pointer;transition:.15s}
+.chip:hover{border-color:#1a4fd6;color:#e6edf3}
+.chat{display:flex;flex-direction:column;gap:14px;margin-bottom:16px;min-height:120px}
+.msg{max-width:88%;padding:12px 15px;border-radius:12px;font-size:14px;line-height:1.6}
+.msg.user{align-self:flex-end;background:#1a4fd6;color:#fff;border-bottom-right-radius:3px}
+.msg.bot{align-self:flex-start;background:#161b22;border:1px solid #30363d;border-bottom-left-radius:3px}
+.msg.bot .cite{margin-top:10px;padding-top:10px;border-top:1px solid #30363d;font-size:11.5px;color:#8b949e}
+.msg.err{align-self:flex-start;background:#2a1414;border:1px solid #b8323a;color:#f4a3a3}
+.loading{align-self:flex-start;color:#8b949e;font-size:13px;padding:6px 0}
+.inputrow{display:flex;gap:8px;position:sticky;bottom:12px}
+#q{flex:1;background:#161b22;border:1px solid #30363d;border-radius:10px;color:#e6edf3;padding:13px 16px;font-size:14px;outline:none;font-family:inherit}
+#q:focus{border-color:#1a4fd6}
+#askbtn{background:#1a4fd6;color:#fff;border:none;border-radius:10px;padding:0 20px;font-size:14px;font-weight:700;cursor:pointer}
+#askbtn:disabled{opacity:.4;cursor:not-allowed}
+.corpusnote{text-align:center;font-size:11px;color:#484f58;margin-top:22px;line-height:1.6}
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <div class="badge">PS-06 &middot; POC</div>
+  <h1>Lucid</h1>
+  <p class="sub">AI regulatory document assistant for healthcare enforcement officers &mdash; plain-English questions, cited answers.</p>
+</div>
+
+<div class="disclaimer">
+  <strong>Demo corpus notice:</strong> this POC answers from a small illustrative set of paraphrased clauses covering common MOH healthcare regulatory areas &mdash; it is <em>not</em> the actual legislation and must not be relied on for real enforcement decisions. A production build would index the full HCSA, Medicines Act, Poisons Act, Health Products Act, TCM Practitioners Act, and MOH circulars.
+</div>
+
+<div class="wrap">
+  <div class="chips" id="chips"></div>
+  <div class="chat" id="chat"></div>
+  <div class="inputrow">
+    <input id="q" type="text" placeholder="e.g. What are the advertising rules for a TCM clinic?" onkeydown="if(event.key==='Enter')ask()">
+    <button id="askbtn" onclick="ask()">Ask</button>
+  </div>
+</div>
+
+<div class="corpusnote">lucid.buildjoynow.com &middot; demo regulatory corpus, illustrative only &middot; built for the OpenClaw 10-day challenge</div>
+
+<script>
+// Cloudflare Worker proxy holds the Gemini API key server-side.
+// Same pattern as DORA: vanilla JS frontend, Worker does the LLM call.
+const WORKER = 'https://lucid-api.buildjoynow.com';
+
+// Small illustrative demo corpus. Paraphrased/representative, NOT verbatim legislation.
+const CORPUS = [
+  { act:'Healthcare Services Act', section:'HCSA s.12', text:'A licensed healthcare service must operate strictly within the scope and conditions stated on its licence. Any change to the services offered, the premises, or the appointed clinical lead requires prior written notification to the licensing authority before the change takes effect.' },
+  { act:'Healthcare Services Act', section:'HCSA s.31', text:'Advertising by a licensed healthcare facility must not make unsubstantiated therapeutic claims, must not imply guaranteed outcomes, and must clearly display the licence number. Testimonials referencing specific clinical results are prohibited.' },
+  { act:'TCM Practitioners Act', section:'TCMPA s.18', text:'A registered TCM practitioner may only advertise services within the categories approved for their registration class. Cross-promotion implying Western-medicine equivalence or diagnostic capability beyond TCM scope is not permitted.' },
+  { act:'Medicines Act', section:'MA s.24', text:'Dispensing of prescription-only medicines must be carried out by, or under the direct supervision of, a registered pharmacist. Records of dispensed quantities must be retained for a minimum of two years and be available for inspection on request.' },
+  { act:'Poisons Act', section:'PA s.9', text:'Scheduled poisons must be stored in a locked cabinet separate from general stock, with access restricted to authorised personnel. A running inventory log must be kept and reconciled monthly.' },
+  { act:'Health Products Act', section:'HPA s.16', text:'It is an offence to supply, advertise, or offer for sale any health product that has not been registered with the authority, including products marketed through online marketplaces or social media, regardless of where the seller is physically located.' },
+  { act:'Health Products Act', section:'HPA s.41 (Vaping)', text:'The importation, distribution, sale, offer for sale, or possession for the purpose of sale of vaporisers and related components is prohibited. This includes listings on e-commerce platforms and private messaging groups.' },
+  { act:'MOH Enforcement Circular', section:'Circular EC-07', text:'Public complaints classified as involving imminent patient safety risk must be acknowledged within 24 hours and assigned to an investigating officer within 48 hours. Lower-severity complaints follow the standard 14-day triage cycle.' },
+  { act:'Healthcare Services Act', section:'HCSA s.45', text:'A healthcare service licence lapses automatically if not renewed by the expiry date. Continued operation after lapse constitutes provision of an unlicensed healthcare service, an offence carrying financial penalties and potential suspension from future licensing.' },
+  { act:'Private Hospitals & Medical Clinics Regs', section:'PHMC Reg.11', text:'Any adverse incident resulting in serious harm during a procedure must be reported to the authority within 5 working days, accompanied by a preliminary incident summary.' }
+];
+
+window.addEventListener('DOMContentLoaded', function(){
+  const chipQs = [
+    'What are the advertising rules for a TCM clinic?',
+    'Can we sell vape products online?',
+    'How long must dispensing records be kept?',
+    'What happens if a licence lapses?'
+  ];
+  document.getElementById('chips').innerHTML = chipQs.map(function(q){
+    return '<div class="chip" onclick="askChip(this)">' + q + '</div>';
+  }).join('');
+});
+function askChip(el){
+  document.getElementById('q').value = el.textContent;
+  ask();
+}
+
+function scoreClause(query, clause){
+  const qWords = query.toLowerCase().split(/\W+/).filter(function(w){ return w.length > 2; });
+  const text = (clause.act + ' ' + clause.section + ' ' + clause.text).toLowerCase();
+  let score = 0;
+  qWords.forEach(function(w){ if(text.indexOf(w) !== -1) score += 1; });
+  return score;
+}
+function retrieve(query, topK){
+  const scored = CORPUS.map(function(c){ return { clause:c, score:scoreClause(query, c) }; });
+  scored.sort(function(a,b){ return b.score - a.score; });
+  return scored.filter(function(s){ return s.score > 0; }).slice(0, topK).map(function(s){ return s.clause; });
+}
+
+function addMsg(role, html){
+  const chat = document.getElementById('chat');
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  div.innerHTML = html;
+  chat.appendChild(div);
+  window.scrollTo(0, document.body.scrollHeight);
+  return div;
+}
+function esc(s){
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+async function ask(){
+  const input = document.getElementById('q');
+  const query = input.value.trim();
+  if(!query) return;
+  addMsg('user', esc(query));
+  input.value = '';
+  const btn = document.getElementById('askbtn');
+  btn.disabled = true;
+  const loadingEl = addMsg('loading', 'Searching regulatory corpus...');
+
+  const clauses = retrieve(query, 3);
+  const context = clauses.length
+    ? clauses.map(function(c){ return '[' + c.section + '] ' + c.text; }).join('\n\n')
+    : 'No matching clause found in the demo corpus.';
+
+  try{
+    const res = await fetch(WORKER, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: query, context: context })
+    });
+    const data = await res.json().catch(function(){ return {}; });
+    loadingEl.remove();
+    if(!res.ok || data.error){
+      addMsg('err', 'Assistant error: ' + esc(data.error || ('HTTP ' + res.status)));
+    } else {
+      const answer = data.text || '(No answer returned.)';
+      const citeHTML = clauses.length
+        ? '<div class="cite"><b>Retrieved clauses:</b><br>' + clauses.map(function(c){ return '&bull; [' + esc(c.section) + '] ' + esc(c.text.slice(0,110)) + (c.text.length>110?'&hellip;':''); }).join('<br>') + '</div>'
+        : '';
+      addMsg('bot', esc(answer).replace(/\n/g,'<br>') + citeHTML);
+    }
+  }catch(e){
+    loadingEl.remove();
+    addMsg('err', 'Network error: ' + esc(e.message));
+  }
+  btn.disabled = false;
+}
+</script>
+</body>
+</html>
